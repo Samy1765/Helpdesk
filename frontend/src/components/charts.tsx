@@ -1,5 +1,5 @@
 /**
- * Chart primitives. Categorical slots #1e5aa8 / #c05f12 pass the CVD, normal-vision and contrast checks on the
+ * Chart primitives. Categorical slots #314e6c / #9a6338 pass the CVD, normal-vision and contrast checks on the
  * white surface (dataviz validator). 2px lines, bars with 4px data-ends, recessive grid, a legend whenever there
  * are two series, hover tooltips, and a table view on every chart so no value depends on colour or hover alone.
  * Status colours (met / breached) are reserved for status and always carry a text label.
@@ -9,9 +9,9 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { BarChart3, Table2 } from "lucide-react";
 import { day } from "../lib/format";
 
-export const SERIES = ["#1e5aa8", "#c05f12"];
-const GRID = "#e2e5ea";
-const AXIS = "#5b6474";
+export const SERIES = ["#314e6c", "#9a6338"];
+const GRID = "#e3e2dc";
+const AXIS = "#616975";
 
 export function ChartCard({ title, description, children, table, legend }:
   { title: string; description?: string; children: ReactNode; table: { columns: string[]; rows: (string | number)[][] }; legend?: { label: string; color: string }[] }) {

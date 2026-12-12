@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useApi } from "../hooks/useApi";
 import { api } from "../services/api";
@@ -54,6 +54,10 @@ const AUDIT_LABEL: Record<string, string> = {
   register: "Registered", password_changed: "Changed password", password_change_failed: "Wrong current password",
   refresh_token_reuse: "Reused sign-in token (session ended)", role_changed: "Changed role", user_deactivated: "Deactivated account",
   user_reactivated: "Reactivated account", user_department_changed: "Changed department", action_approved: "Approved an action",
+  user_created: "Provisioned an employee", users_bulk_imported: "Bulk imported employees",
+  domain_added: "Added corporate email domain", domain_updated: "Updated corporate domain", domain_removed: "Removed corporate domain",
+  mfa_enabled: "Enabled authenticator MFA", mfa_disabled: "Disabled authenticator MFA",
+  register_blocked_domain: "Blocked non-corporate signup", sso_blocked_domain: "Blocked non-corporate SSO", sso_unprovisioned: "Rejected unprovisioned SSO",
   action_rejected: "Declined an action", incident_resolved: "Resolved an incident", incident_updated: "Updated an incident",
   solution_verified: "Verified a fix", solution_rejected: "Declined a fix", solution_created: "Added a verified fix",
   category_created: "Added a category", kb_document_created: "Published an article", kb_document_updated: "Edited an article",
@@ -123,7 +127,14 @@ function Users() {
             <tbody className="divide-y divide-line">
               {rows.map((u) => (
                 <tr key={u.id}>
-                  <td className="td"><p className="font-medium text-ink">{u.full_name}</p><p className="mono text-xs text-meta">{u.username}</p></td>
+                  <td className="td">
+                    <p className="flex flex-wrap items-center gap-2 font-medium text-ink">
+                      {u.full_name}
+                      {u.mfa_enabled && <Badge tone="ok">MFA</Badge>}
+                      {u.must_change_password && <Badge tone="warn">Temp password</Badge>}
+                    </p>
+                    <p className="mono text-xs text-meta">{u.username} · {u.email}</p>
+                  </td>
                   <td className="td">
                     <select className="select w-36 py-1" aria-label={`Role for ${u.full_name}`} value={u.role} disabled={u.id === me?.id}
                       onChange={(e) => update(u.id, { role: e.target.value })}>
@@ -186,6 +197,168 @@ function Categories() {
         </form>
       </div>
     </Card>
+  );
+}
+
+interface AllowedDomain { id: number; domain: string; organization_name: string | null; is_active: boolean; created_at: string }
+
+function CorporateAccess() {
+  const { data: domains, reload: reloadDomains } = useApi<AllowedDomain[]>("/admin/domains");
+  const { data: departments } = useApi<{ id: number; name: string; is_support_team: boolean }[]>("/meta/departments");
+  const [domForm, setDomForm] = useState({ domain: "", organization_name: "" });
+  const [domErr, setDomErr] = useState<string | null>(null);
+  const [emp, setEmp] = useState({ full_name: "", email: "", username: "", role: "employee", department_id: "", job_title: "", location: "" });
+  const [empResult, setEmpResult] = useState<{ username: string; email: string; temporary_password: string } | null>(null);
+  const [empErr, setEmpErr] = useState<string | null>(null);
+  const [csvText, setCsvText] = useState("");
+  const [csvResult, setCsvResult] = useState<{ created: { username: string; email: string; temporary_password: string }[]; skipped: { line: number; email: string; reason: string }[] } | null>(null);
+  const [csvErr, setCsvErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const addDomain = async (e: FormEvent) => {
+    e.preventDefault(); setDomErr(null); setBusy(true);
+    try {
+      await api.post("/admin/domains", { domain: domForm.domain, organization_name: domForm.organization_name || undefined });
+      setDomForm({ domain: "", organization_name: "" }); reloadDomains();
+    } catch (err) { setDomErr(err instanceof Error ? err.message : "Could not add domain"); } finally { setBusy(false); }
+  };
+
+  const addEmployee = async (e: FormEvent) => {
+    e.preventDefault(); setEmpErr(null); setEmpResult(null); setBusy(true);
+    try {
+      const res = await api.post<{ user: User; temporary_password: string }>("/admin/users", {
+        ...emp, username: emp.username || undefined,
+        department_id: emp.department_id ? Number(emp.department_id) : null,
+        job_title: emp.job_title || undefined, location: emp.location || undefined,
+      });
+      setEmpResult({ username: res.user.username, email: res.user.email, temporary_password: res.temporary_password });
+      setEmp({ full_name: "", email: "", username: "", role: "employee", department_id: "", job_title: "", location: "" });
+    } catch (err) { setEmpErr(err instanceof Error ? err.message : "Could not provision employee"); } finally { setBusy(false); }
+  };
+
+  const runImport = async (e: FormEvent) => {
+    e.preventDefault(); setCsvErr(null); setCsvResult(null); setBusy(true);
+    try {
+      const res = await api.post<NonNullable<typeof csvResult>>("/admin/users/import", { csv_text: csvText });
+      setCsvResult(res); setCsvText("");
+    } catch (err) { setCsvErr(err instanceof Error ? err.message : "Import failed"); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card title="Provision corporate employee"
+        actions={<span className="text-xs text-meta">Sets temporary password</span>}>
+        <form onSubmit={addEmployee} className="space-y-4">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="Full name" htmlFor="prov-name">
+              <input id="prov-name" className="input" value={emp.full_name} onChange={(e) => setEmp({ ...emp, full_name: e.target.value })} required minLength={2} />
+            </Field>
+            <Field label="Corporate email" htmlFor="prov-email">
+              <input id="prov-email" className="input" type="email" value={emp.email} onChange={(e) => setEmp({ ...emp, email: e.target.value })} required />
+            </Field>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="Username (optional)" htmlFor="prov-user">
+              <input id="prov-user" className="input" value={emp.username} onChange={(e) => setEmp({ ...emp, username: e.target.value })} />
+            </Field>
+            <Field label="Role" htmlFor="prov-role">
+              <select id="prov-role" className="select" value={emp.role} onChange={(e) => setEmp({ ...emp, role: e.target.value })}>
+                <option value="employee">Employee</option>
+                <option value="it_support">IT support</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </Field>
+            <Field label="Department" htmlFor="prov-dept">
+              <select id="prov-dept" className="select" value={emp.department_id} onChange={(e) => setEmp({ ...emp, department_id: e.target.value })}>
+                <option value="">None</option>
+                {departments?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </Field>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="Job title (optional)" htmlFor="prov-title">
+              <input id="prov-title" className="input" value={emp.job_title} onChange={(e) => setEmp({ ...emp, job_title: e.target.value })} />
+            </Field>
+            <Field label="Office location (optional)" htmlFor="prov-loc">
+              <input id="prov-loc" className="input" value={emp.location} onChange={(e) => setEmp({ ...emp, location: e.target.value })} />
+            </Field>
+          </div>
+          <FormError message={empErr} />
+          {empResult && (
+            <Notice tone="ok">
+              Account created for <span className="font-medium">{empResult.email}</span> (username <span className="mono">{empResult.username}</span>).
+              One-time temporary password: <span className="mono font-semibold select-all">{empResult.temporary_password}</span>
+            </Notice>
+          )}
+          <button className="btn-primary" disabled={busy}><Plus className="size-4" aria-hidden /> Provision employee</button>
+        </form>
+      </Card>
+
+      <div className="space-y-4">
+        <Card title="Allowed corporate email domains"
+          actions={<ShieldCheck className="size-4 text-ok" aria-hidden />}>
+          <div className="space-y-4">
+            <ul className="divide-y divide-line">
+              {domains?.map((d) => (
+                <li key={d.id} className="flex items-center justify-between gap-2 py-2">
+                  <div>
+                    <p className="mono text-sm font-medium text-ink">@{d.domain}</p>
+                    {d.organization_name && <p className="text-xs text-meta">{d.organization_name}</p>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" className="btn-secondary btn-sm"
+                      onClick={async () => { await api.patch(`/admin/domains/${d.id}?active=${!d.is_active}`, {}); reloadDomains(); }}>
+                      {d.is_active ? "Active" : "Paused"}
+                    </button>
+                    <button type="button" className="btn-ghost btn-icon" aria-label={`Remove ${d.domain}`}
+                      onClick={async () => { await api.del(`/admin/domains/${d.id}`); reloadDomains(); }}>
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <form onSubmit={addDomain} className="grid gap-2 border-t border-line pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <Field label="Domain" htmlFor="dom-name">
+                <input id="dom-name" className="input" placeholder="company.in" value={domForm.domain} onChange={(e) => setDomForm({ ...domForm, domain: e.target.value })} required />
+              </Field>
+              <Field label="Organization" htmlFor="dom-org">
+                <input id="dom-org" className="input" placeholder="Company Name" value={domForm.organization_name} onChange={(e) => setDomForm({ ...domForm, organization_name: e.target.value })} />
+              </Field>
+              <button className="btn-secondary" disabled={busy}>Add</button>
+            </form>
+            <FormError message={domErr} />
+          </div>
+        </Card>
+
+        <Card title="Bulk import employees (CSV)"
+          actions={<button type="button" className="btn-ghost btn-sm"
+            onClick={() => setCsvText("full_name,email,department,job_title,location\nRiya Kapoor,riya.kapoor@acme-demo.in,Engineering,Software Engineer,Pune HQ")}>
+            Sample CSV
+          </button>}>
+          <form onSubmit={runImport} className="space-y-4">
+            <Field label="Paste CSV rows" htmlFor="bulk-csv" hint="Columns: full_name, email, username (optional), department, job_title, location">
+              <textarea id="bulk-csv" className="input mono min-h-24 text-xs" value={csvText} onChange={(e) => setCsvText(e.target.value)} required />
+            </Field>
+            <FormError message={csvErr} />
+            {csvResult && (
+              <Notice tone="ok">
+                Imported {csvResult.created.length} employee{csvResult.created.length === 1 ? "" : "s"}
+                {csvResult.skipped.length ? ` (${csvResult.skipped.length} skipped)` : ""}.
+                {csvResult.created.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {csvResult.created.map((c) => (
+                      <li key={c.email}><span className="mono">{c.username}</span> ({c.email}) → temp password: <span className="mono font-semibold select-all">{c.temporary_password}</span></li>
+                    ))}
+                  </ul>
+                )}
+              </Notice>
+            )}
+            <button className="btn-secondary" disabled={busy || !csvText.trim()}><Upload className="size-4" aria-hidden /> Import CSV</button>
+          </form>
+        </Card>
+      </div>
+    </div>
   );
 }
 
@@ -309,6 +482,7 @@ export default function AdminPage() {
       <Section title="Administration">
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2"><SystemPanel /><Categories /></div>
+          <CorporateAccess />
           <Users />
           <AuditLog />
         </div>

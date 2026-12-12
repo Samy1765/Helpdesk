@@ -60,7 +60,7 @@ async def run_tool(db: AsyncSession, run: AgentRun, ticket: Ticket, tool_name: s
         action.status, action.result = "blocked", {"ok": False, "summary": "Tool is not registered; blocked"}
         logger.warning("tool_blocked_unregistered", tool=tool_name, ticket_id=ticket.id, agent_run_id=run.id)
     elif spec.permission == SAFE:
-        await _execute_safe(spec, params, action)
+        await _execute_safe(spec, params, action, db=db)
     else:
         action.status = "pending_approval"
         action.approval_required = True
@@ -73,13 +73,18 @@ async def run_tool(db: AsyncSession, run: AgentRun, ticket: Ticket, tool_name: s
     return action
 
 
-async def _execute_safe(spec: ToolSpec, params: dict, action: AgentAction) -> None:
-    if not get_settings().AGENT_TOOLS_ENABLED:
+async def _execute_safe(spec: ToolSpec, params: dict, action: AgentAction, *, db: AsyncSession) -> None:
+    cfg = get_settings()
+    if spec.name == "online_outage_check":
+        if not cfg.EXTERNAL_OUTAGE_NEWS_ENABLED or cfg.APP_ENV == "test":
+            action.status, action.result = "skipped", {"ok": None, "summary": "Online outage check disabled"}
+            return
+    elif not cfg.AGENT_TOOLS_ENABLED:
         action.status, action.result = "skipped", {"ok": None, "summary": "Diagnostics disabled by configuration"}
         return
     start = time.perf_counter()
     try:
-        action.result = await spec.handler(params)  # type: ignore[misc]
+        action.result = await (spec.handler(params, db=db) if spec.needs_db else spec.handler(params))  # type: ignore[misc]
         action.status = "executed"
     except (ValueError, KeyError) as exc:
         action.status, action.result = "failed", {"ok": False, "summary": f"Invalid parameters: {exc}"}

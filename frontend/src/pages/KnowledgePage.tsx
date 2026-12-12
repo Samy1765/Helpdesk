@@ -42,6 +42,9 @@ function DocViewer({ id, onClose }: { id: number; onClose: () => void }) {
               <DefinitionList items={[["Owner", data.owner], ["Last reviewed", date(data.last_reviewed)], ["Updated", date(data.updated_at)]]} />
             </div>
             <div className="mt-6"><Markdown source={data.content || ""} /></div>
+            <div className="mt-6 border-t border-line pt-4 text-sm text-meta">
+              Still stuck? <Link to="/chat" className="font-medium text-brand hover:underline">Report this problem to IT support</Link>.
+            </div>
           </div>
         )}
     </article>
@@ -100,6 +103,7 @@ export default function KnowledgePage() {
   const [creating, setCreating] = useState(false);
   const category = params.get("category") || "";
   const { data: docs, loading, error, reload } = useApi<KnowledgeDoc[]>(`/knowledge/documents${category ? `?category_id=${category}` : ""}`);
+  const { data: solutions } = useApi<Solution[]>(`/knowledge/solutions${category ? `?category_id=${category}` : ""}`);
   const { data: categories } = useApi<{ id: number; name: string }[]>("/meta/categories");
   const docId = Number(params.get("doc")) || null;
 
@@ -121,7 +125,7 @@ export default function KnowledgePage() {
   return (
     <div>
       <PageHeader title="Knowledge base"
-        description={`${docs?.length ?? "-"} IT articles and the fixes the help desk agent reuses. Search by describing the problem.`}
+        description={`${docs?.length ?? "-"} step-by-step IT guides and verified fixes. Describe your problem below or browse by category.`}
         actions={isStaff && !creating && <button className="btn-secondary" onClick={() => setCreating(true)}><Plus className="size-4" aria-hidden /> New article</button>} />
 
       <form role="search" onSubmit={search} className="mb-6 flex flex-wrap gap-2">
@@ -200,6 +204,27 @@ export default function KnowledgePage() {
         </Section>
         {docId && <div className="xl:sticky xl:top-24 xl:self-start"><DocViewer key={docId} id={docId} onClose={() => setParam("doc", null)} /></div>}
       </div>
+
+      {!results && !!solutions?.length && (
+        <Section className="mt-8" title="Verified quick fixes"
+          description="Step-by-step resolutions confirmed by colleagues and reviewed by IT.">
+          <div className="grid gap-4 lg:grid-cols-2">
+            {solutions.slice(0, 8).map((s) => (
+              <div key={s.id} className="card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <TrustBadge level={s.confidence_level} />
+                  <span className="text-xs text-meta">{s.category || "General"}</span>
+                </div>
+                <p className="mt-2 font-medium text-ink">{s.title}</p>
+                <ol className="mt-2 list-decimal space-y-1 pl-4 text-sm text-body">
+                  {s.steps.slice(0, 4).map((st, i) => <li key={i}>{st}</li>)}
+                </ol>
+                <p className="mt-2 text-xs text-meta">Worked {s.times_successful} of {s.times_used} times</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
     </div>
   );
 }

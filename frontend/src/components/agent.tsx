@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CircleDashed, Loader2, Minus, ShieldAlert } from "lucide-react";
-import type { ActionView, Alert, PriorityAssessment, ProgressStep, SolutionCandidate, TicketCard } from "../services/types";
+import { Check, CircleDashed, ExternalLink, Globe, Loader2, Minus, ShieldAlert } from "lucide-react";
+import type { ActionView, Alert, ExternalServiceStatus, PriorityAssessment, ProgressStep, SolutionCandidate, TicketCard } from "../services/types";
 import { dateTime, percent } from "../lib/format";
 import { Card, DefinitionList, Notice, PriorityBadge, StatusBadge, TicketId, TrustBadge, priorityLabel, provenance } from "./ui";
 
@@ -18,12 +18,12 @@ export function Alerts({ alerts }: { alerts?: Alert[] }) {
 
 /* ---------------- progress checklist ---------------- */
 const ROUTING: Record<string, string> = {
-  L0_policy: "Sent straight to the owning team by policy",
-  L1_rules: "Classified by rules",
-  L2_similarity: "Matched to an existing ticket or incident",
-  L3_verified_retrieval: "Known fix reused, no AI model needed",
-  L4_small_llm: "Answer drafted by the small AI model",
-  L5_large_llm: "Answer drafted by the large AI model",
+  L0_policy: "Routed directly to the owning IT team",
+  L1_rules: "Categorised automatically",
+  L2_similarity: "Matched to a similar ticket or outage",
+  L3_verified_retrieval: "Matched a verified IT solution",
+  L4_small_llm: "Drafted from IT documentation",
+  L5_large_llm: "Drafted from IT documentation",
 };
 
 export function ProgressChecklist({ steps, routing }: { steps: ProgressStep[]; routing?: string | null }) {
@@ -67,8 +67,8 @@ export function SolutionCard({ solution, onFixed, onNotFixed, busy }:
         <p className="font-medium text-ink">{solution.title}</p>
         <p className="mt-1 text-xs text-meta">
           {fromKb ? "From the IT knowledge base"
-            : ai ? `AI-written from ${solution.sources.length ? solution.sources.join(", ") : "general guidance"}; not yet reviewed by IT`
-              : solution.source_ticket ? `Worked for ${solution.source_ticket}` : "Verified by the IT team"}
+            : ai ? `Suggested from ${solution.sources.length ? solution.sources.join(", ") : "IT documentation"} — not yet reviewed by IT`
+              : solution.source_ticket ? `Worked previously for ${solution.source_ticket}` : "Verified by the IT team"}
         </p>
         {!fromKb && solution.summary && !solution.summary.startsWith("Verified fix:") && <p className="mt-2 text-sm text-body">{solution.summary}</p>}
         <ol className="mt-4 space-y-2">
@@ -84,8 +84,8 @@ export function SolutionCard({ solution, onFixed, onNotFixed, busy }:
         )}
         {(onFixed || onNotFixed) && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {onFixed && <button className="btn-primary" disabled={busy} onClick={onFixed}>This fixed it</button>}
-            {onNotFixed && <button className="btn-secondary" disabled={busy} onClick={onNotFixed}>Still not working</button>}
+            {onFixed && <button className="btn-primary" disabled={busy} onClick={onFixed}>Yes, this fixed it</button>}
+            {onNotFixed && <button className="btn-secondary" disabled={busy} onClick={onNotFixed}>No, still not working</button>}
           </div>
         )}
       </div>
@@ -183,5 +183,40 @@ export function IncidentLink({ number, title }: { number: string; title: string 
     <Notice tone="warn" action={<Link to={`/incidents?number=${number}`} className="btn-secondary btn-sm">View incident</Link>}>
       Part of <span className="mono font-medium">{number}</span>: {title}
     </Notice>
+  );
+}
+
+export function ExternalOutageCard({ items }: { items?: ExternalServiceStatus[] }) {
+  if (!items?.length) return null;
+  return (
+    <Card title={<span className="flex items-center gap-2"><Globe className="size-4 text-warn" aria-hidden /> Online service &amp; news check</span>}
+      className="border-warn-line">
+      <div className="space-y-3">
+        {items.map((svc) => (
+          <div key={svc.key} className="space-y-1">
+            <p className="text-sm font-medium text-ink">
+              {svc.label}{" "}
+              <span className="text-xs font-normal text-warn">
+                ({svc.active_now ? "Active disruption reported" : "Recent outage news"})
+              </span>
+            </p>
+            {svc.official_summary && svc.status === "outage" && (
+              <p className="text-sm text-body">{svc.official_summary}</p>
+            )}
+            {svc.news.slice(0, 2).map((n, idx) => (
+              <p key={idx} className="text-xs text-meta">
+                {n.url ? (
+                  <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand hover:underline">
+                    {n.title} <ExternalLink className="size-3" aria-hidden />
+                  </a>
+                ) : n.title}
+                {" · "}{n.source}
+                {n.hours_ago !== null ? ` (${n.hours_ago < 24 ? `${Math.max(1, Math.round(n.hours_ago))}h ago` : `${Math.round(n.hours_ago / 24)}d ago`})` : ""}
+              </p>
+            ))}
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

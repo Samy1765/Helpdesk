@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ShieldCheck } from "lucide-react";
+import { ExternalLink, Globe, RefreshCw, ShieldCheck } from "lucide-react";
 import { useApi } from "../hooks/useApi";
 import { api } from "../services/api";
-import type { Incident, Ticket } from "../services/types";
+import type { ExternalServiceStatus, Incident, Ticket } from "../services/types";
 import {
-  Card, DefinitionList, EmptyState, ErrorState, Field, FormError, Notice, PageHeader, PriorityBadge, Segmented,
+  Badge, Card, DefinitionList, EmptyState, ErrorState, Field, FormError, Notice, PageHeader, PriorityBadge, Section, Segmented,
   SkeletonLines, SkeletonTable, Spinner, StatusBadge, TicketId,
 } from "../components/ui";
 import { dateTime, duration, sentenceCase } from "../lib/format";
@@ -133,6 +133,71 @@ function Detail({ id, onChanged }: { id: number; onChanged: () => void }) {
   );
 }
 
+function ExternalServices() {
+  const { data, loading, reload } = useApi<{ enabled: boolean; services: ExternalServiceStatus[] }>("/incidents/external-status");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refreshNow = async () => {
+    setRefreshing(true);
+    try {
+      await api.get("/incidents/external-status?refresh=true");
+      reload();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  if (loading && !data) return <SkeletonTable rows={3} />;
+  if (!data?.enabled || !data.services.length) return null;
+
+  return (
+    <Section className="mt-8" title="External cloud services &amp; recent outage news"
+      description="Live vendor status pages combined with recent online outage news from the last 7 days."
+      actions={<button className="btn-secondary btn-sm" disabled={refreshing} onClick={refreshNow}>
+        <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden /> Refresh
+      </button>}>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {data.services.map((s) => {
+          const tone = s.status === "outage" ? "crit" : s.status === "news_reported" ? "warn" : "ok";
+          const label = s.status === "outage" ? "Outage reported" : s.status === "news_reported" ? "Recent outage news" : "Operational";
+          return (
+            <div key={s.key} className="card p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Globe className="size-4 text-meta" aria-hidden />
+                  <p className="text-sm font-medium text-ink">{s.label}</p>
+                </div>
+                <Badge tone={tone}>{label}</Badge>
+              </div>
+              {s.official_summary && s.official_summary !== "Operational" && (
+                <p className="mt-2 text-xs text-body">{s.official_summary}</p>
+              )}
+              {s.news.length > 0 ? (
+                <ul className="mt-2 space-y-1 border-t border-line pt-2">
+                  {s.news.slice(0, 2).map((n, idx) => (
+                    <li key={idx} className="text-xs text-meta">
+                      {n.url ? (
+                        <a href={n.url} target="_blank" rel="noreferrer" className="inline-flex items-start gap-1 text-brand hover:underline">
+                          <span>{n.title}</span><ExternalLink className="mt-1 size-3 shrink-0" aria-hidden />
+                        </a>
+                      ) : n.title}
+                      <span className="block text-meta">
+                        {n.source}{n.hours_ago !== null ? ` · ${n.hours_ago < 24 ? `${Math.max(1, Math.round(n.hours_ago))}h ago` : `${Math.round(n.hours_ago / 24)}d ago`}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-xs text-meta">No recent outage news in the last 7 days.</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
 export default function IncidentsPage() {
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") || "active") as State;
@@ -147,7 +212,7 @@ export default function IncidentsPage() {
   return (
     <div>
       <PageHeader title="Incidents"
-        description="When several people report the same problem within an hour, their tickets are grouped into one incident so IT fixes it once."
+        description="Ongoing or past company-wide IT issues. If your problem matches an active incident here, our team is already working on it."
         actions={<Segmented label="Incidents to show" value={state} onChange={(v) => setParams({ state: v })}
           options={[["active", "Active"], ["resolved", "Resolved"], ["all", "All"]]} />} />
       <ErrorState message={error} what="incidents" onRetry={reload} />
@@ -175,6 +240,7 @@ export default function IncidentsPage() {
           {selectedId && <Detail key={selectedId} id={selectedId} onChanged={reload} />}
         </div>
       )}
+      <ExternalServices />
     </div>
   );
 }

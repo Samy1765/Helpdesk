@@ -17,7 +17,7 @@ from app.models.knowledge import KnowledgeDocument
 from app.models.ticket import (
     SolutionConfidence, Ticket, TicketCategory, TicketEscalation, TicketFeedback, TicketSolution, TicketStatus,
 )
-from app.services.classification import INTENT_LABELS
+from app.services.classification import load_intent_labels
 
 settings = get_settings()
 
@@ -66,10 +66,11 @@ async def support_overview(db: AsyncSession) -> dict:
     ai_resolved = await _count(db, Ticket.resolved_by_ai.is_(True))
     escalated_total = int((await db.execute(select(func.count(func.distinct(TicketEscalation.ticket_id))))).scalar() or 0)
     ai_flow_total = await _count(db, Ticket.source == "ai_chatbot")
+    intent_labels = await load_intent_labels(db)
     week_ago = utcnow() - timedelta(days=7)
     frequent = await _distribution(db, Ticket.intent, Ticket.created_at >= week_ago, Ticket.intent.is_not(None), limit=6)
     for f in frequent:
-        f["label"] = INTENT_LABELS.get(f["name"], f["name"])
+        f["label"] = intent_labels.get(f["name"], f["name"])
     now, targets = utcnow(), settings.sla_minutes
     sla_breached_open = sum(1 for prio, created_at in (await db.execute(select(Ticket.priority, Ticket.created_at).where(
         open_statuses, Ticket.incident_id.is_(None)))).all()
@@ -181,9 +182,10 @@ async def admin_analytics(db: AsyncSession, days: int = 30) -> dict:
         kb_growth.append({"date": d, "total": running})
     by_level = Counter(r[1] for r in sol_rows if r[2])
 
+    intent_labels = await load_intent_labels(db)
     top_intents = await _distribution(db, Ticket.intent, in_window, Ticket.intent.is_not(None), limit=8)
     for t in top_intents:
-        t["label"] = INTENT_LABELS.get(t["name"], t["name"])
+        t["label"] = intent_labels.get(t["name"], t["name"])
 
     # ---- SLA outcomes: tickets resolved in the window against the target for their priority ----
     targets = settings.sla_minutes

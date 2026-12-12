@@ -80,6 +80,35 @@ async def semantic_search(q: str = Query(min_length=3, max_length=500), category
     }
 
 
+@router.get("/solutions")
+async def list_solutions(category_id: Optional[int] = None, db: AsyncSession = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    """Browse active verified and colleague-confirmed quick fixes."""
+    from app.models.ticket import TicketSolution
+
+    q = select(TicketSolution).where(
+        TicketSolution.is_active.is_(True),
+        TicketSolution.rejected.is_(False),
+        TicketSolution.confidence_level.in_((
+            SolutionConfidence.ADMIN_VERIFIED,
+            SolutionConfidence.HUMAN_VERIFIED,
+            SolutionConfidence.USER_CONFIRMED,
+        )),
+    )
+    if category_id:
+        q = q.where(TicketSolution.category_id == category_id)
+    rows = (await db.execute(q.order_by(TicketSolution.times_successful.desc(), TicketSolution.id.desc())
+                             .limit(30))).unique().scalars().all()
+    staff = is_staff(user)
+    out = []
+    for s in rows:
+        item = solution_out(s, s.ticket.ticket_number if s.ticket else None)
+        if not staff:
+            item = {k: (None if k in TICKET_DERIVED_FIELDS else v) for k, v in item.items()}
+        out.append(item)
+    return out
+
+
 @router.post("/documents", status_code=status.HTTP_201_CREATED)
 async def create_document(data: DocumentIn, db: AsyncSession = Depends(get_db),
                           user: User = Depends(require_role(*STAFF_ROLES))):

@@ -21,18 +21,19 @@ import socket
 import sys
 import time
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.models.catalog import MonitoredEndpoint
 
 SAFE, RESTRICTED, DANGEROUS = "safe", "restricted", "dangerous"
 HOST_RE = re.compile(r"^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$|^(\d{1,3}\.){3}\d{1,3}$")
 
-ToolHandler = Callable[[dict], Awaitable[dict]]
+ToolHandler = Callable[..., Awaitable[dict]]
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class ToolSpec:
     approver_role: Optional[str] = None     # requester | admin
     risk_note: str = ""
     params: tuple[str, ...] = ()
+    needs_db: bool = False
 
 
 def _valid_host(host: str) -> str:
@@ -99,9 +101,9 @@ async def ping(params: dict) -> dict:
         return {"ok": False, "summary": f"ping {host}: unavailable"}
 
 
-async def http_health(params: dict) -> dict:
+async def http_health(params: dict, db: Optional[AsyncSession] = None) -> dict:
     url = params["url"]
-    if url not in _catalog_urls():
+    if db is not None and url not in await _catalog_urls(db):
         raise ValueError("URL is not in the service catalog")
     try:
         async with httpx.AsyncClient(timeout=4, follow_redirects=True) as client:
@@ -112,6 +114,8 @@ async def http_health(params: dict) -> dict:
 
 
 async def disk_space(params: dict) -> dict:
+    from pathlib import Path
+
     usage = shutil.disk_usage(Path(get_settings().FAISS_INDEX_DIR).anchor or "/")
     pct = round(usage.used / usage.total * 100, 1)
     return {"ok": pct < 90, "summary": f"helpdesk host disk {pct}% used ({usage.free // 2**30} GB free)"}
@@ -123,17 +127,18 @@ async def client_environment(params: dict) -> dict:
     return {"ok": True, "summary": "; ".join(parts)[:300] or "no client environment reported", "client": env}
 
 
-async def service_status(params: dict) -> dict:
-    svc = next((s for s in load_service_catalog() if s["name"] == params["service"]), None)
+async def service_status(params: dict, db: AsyncSession) -> dict:
+    eps = await load_service_catalog(db)
+    svc = next((s for s in eps if s.name == params["service"]), None)
     if svc is None:
         raise ValueError("unknown service")
-    if svc.get("type") == "http":
-        res = await http_health({"url": svc["url"]})
-    elif svc.get("type") == "dns":
-        res = await dns_lookup({"host": svc["host"]})
+    if svc.probe_type == "http":
+        res = await http_health({"url": svc.url or ""}, db=db)
+    elif svc.probe_type == "dns":
+        res = await dns_lookup({"host": svc.host or ""})
     else:
-        res = await tcp_check({"host": svc["host"], "port": svc["port"]})
-    res["summary"] = f"{svc['label']}: {'UP' if res['ok'] else 'DOWN'} ({res['summary']})"
+        res = await tcp_check({"host": svc.host or "", "port": svc.port or 443})
+    res["summary"] = f"{svc.label}: {'UP' if res['ok'] else 'DOWN'} ({res['summary']})"
     return res
 
 
@@ -142,14 +147,31 @@ async def system_info(params: dict) -> dict:
                                    f"Python {platform.python_version()}"}
 
 
+async def online_outage_check(params: dict, db: AsyncSession) -> dict:
+    from app.services.outage_news import check_text_for_outages
+
+    res = await check_text_for_outages(db, params.get("query") or "", category=params.get("category"))
+    if not res.get("enabled"):
+        return {"ok": True, "summary": res["summary"], "details": res}
+    return {
+        "ok": not res.get("has_active_outage"),
+        "summary": res["summary"],
+        "details": res,
+    }
+
+
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in [
     ToolSpec("dns_lookup", SAFE, "DNS lookup", "Resolve a hostname", dns_lookup, params=("host",)),
     ToolSpec("tcp_check", SAFE, "Connectivity check", "Open a TCP connection to host:port", tcp_check,
              params=("host", "port")),
     ToolSpec("ping", SAFE, "Ping", "ICMP echo to a host", ping, params=("host",)),
-    ToolSpec("http_health", SAFE, "HTTP health check", "GET a catalogued health URL", http_health, params=("url",)),
+    ToolSpec("http_health", SAFE, "HTTP health check", "GET a catalogued health URL", http_health,
+             params=("url",), needs_db=True),
     ToolSpec("service_status", SAFE, "Service status", "Probe a catalogued service", service_status,
-             params=("service",)),
+             params=("service",), needs_db=True),
+    ToolSpec("online_outage_check", SAFE, "Online outage & news check",
+             "Check vendor status pages and recent online outage news", online_outage_check,
+             params=("query", "category"), needs_db=True),
     ToolSpec("disk_space", SAFE, "Disk space", "Disk usage of the helpdesk host", disk_space),
     ToolSpec("system_info", SAFE, "System information", "Helpdesk host OS info", system_info),
     ToolSpec("client_environment", SAFE, "Client environment", "Browser-reported device environment",
@@ -187,20 +209,20 @@ def get_tool(name: str) -> Optional[ToolSpec]:
     return TOOLS.get(name)
 
 
-@lru_cache()
-def load_service_catalog() -> list[dict]:
-    path = Path(get_settings().SERVICE_CATALOG_FILE)
-    if not path.exists():
+async def load_service_catalog(db: AsyncSession) -> list[MonitoredEndpoint]:
+    return list((await db.execute(
+        select(MonitoredEndpoint).where(MonitoredEndpoint.enabled.is_(True)).order_by(MonitoredEndpoint.id)
+    )).scalars().all())
+
+
+async def _catalog_urls(db: AsyncSession) -> set[str]:
+    return {s.url for s in await load_service_catalog(db) if s.probe_type == "http" and s.url}
+
+
+async def diagnostics_for(db: AsyncSession, category: Optional[str]) -> list[tuple[str, dict]]:
+    """SAFE checks the agent runs automatically for a category (from the database catalog)."""
+    if not category:
         return []
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return [s for s in data.get("services", []) if s.get("enabled", True)]
-
-
-def _catalog_urls() -> set[str]:
-    return {s["url"] for s in load_service_catalog() if s.get("type") == "http"}
-
-
-def diagnostics_for(category: Optional[str]) -> list[tuple[str, dict]]:
-    """SAFE checks the agent runs automatically for a category (from the service catalog)."""
-    return [("service_status", {"service": s["name"]})
-            for s in load_service_catalog() if category in s.get("categories", [])][:4]
+    eps = await load_service_catalog(db)
+    return [("service_status", {"service": s.name})
+            for s in eps if category in (s.categories or [])][:4]

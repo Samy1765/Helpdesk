@@ -34,7 +34,7 @@ interface Detail {
   can_manage: boolean;
 }
 
-const AUTHOR: Record<string, string> = { assistant: "Help desk agent", system: "Update" };
+const AUTHOR: Record<string, string> = { assistant: "Support Assistant", system: "Update" };
 
 function Rating({ ticketId, current, onSaved }: { ticketId: number; current: number | null; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -180,6 +180,12 @@ export default function TicketDetailPage() {
 
       <div className="grid gap-8 xl:grid-cols-[1fr_22rem]">
         <div className="min-w-0 space-y-6">
+          {mine && t.status === "awaiting_user" && (
+            <Notice tone="warn">Please review the suggested fix below and confirm whether it solved your problem.</Notice>
+          )}
+          {mine && (t.status === "escalated" || t.status === "assigned" || t.status === "in_progress") && (
+            <Notice tone="info">This ticket is with the IT team. You can add extra details or screenshots below.</Notice>
+          )}
           {d.duplicate_of && (
             <Notice tone="info">This is a repeat of <Link to={`/tickets/${d.duplicate_of.id}`} className="mono font-medium text-brand hover:underline">{d.duplicate_of.ticket_number}</Link>, {d.duplicate_of.title}. Work continues there.</Notice>
           )}
@@ -205,7 +211,7 @@ export default function TicketDetailPage() {
           {approvals.map((a) => <ApprovalCard key={a.id} action={a} disabled={busy} viewer={mine ? "requester" : "staff"}
             onDecide={(ok) => act(() => api.post(`/actions/${a.id}/decision`, { approve: ok }))} />)}
 
-          <Card title="Conversation" actions={<span className="text-xs text-meta">{d.messages.length} message{d.messages.length === 1 ? "" : "s"}</span>}>
+          <Card title="Messages & updates" actions={<span className="text-xs text-meta">{d.messages.length} message{d.messages.length === 1 ? "" : "s"}</span>}>
             <ol className="space-y-4">
               {d.messages.map((m) => (
                 <li key={m.id} className={`rounded-sm border p-3 ${m.is_internal ? "border-warn-line bg-warn-soft" : "border-line"}`}>
@@ -228,7 +234,7 @@ export default function TicketDetailPage() {
             </form>
           </Card>
 
-          <Card title="What has happened" actions={<span className="text-xs text-meta">{d.steps.length} steps</span>}>
+          <Card title="Activity & troubleshooting steps" actions={<span className="text-xs text-meta">{d.steps.length} steps</span>}>
             <ol className="space-y-2">
               {d.steps.map((s) => (
                 <li key={s.id} className="flex gap-2 text-sm">

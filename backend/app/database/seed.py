@@ -24,11 +24,11 @@ from app.core.security import hash_password
 from app.database import async_session_factory, utcnow
 from app.database.demo import demo_accounts, seed_demo_company
 from app.models import (
-    Department, KnowledgeDocument, Role, SolutionConfidence, Ticket, TicketCategory, TicketEscalation, TicketSolution,
-    TicketStatus, User,
+    AllowedDomain, ChatPrompt, ClassificationIntent, Department, ExternalService, KnowledgeDocument, MonitoredEndpoint,
+    Role, SolutionConfidence, Ticket, TicketCategory, TicketEscalation, TicketSolution, TicketStatus, User,
 )
 from app.services import knowledge, tickets as ticket_svc
-from app.services.classification import DEFAULT_KEYWORDS, INTENTS, detect_intent, extract_entities
+from app.services.classification import detect_intent, extract_entities
 from app.vector_store import get_index_manager
 
 DATA = PROJECT_DIR / "data"
@@ -74,17 +74,18 @@ CATEGORY_DESCRIPTIONS = {
 
 # username, full name, role, department code, job title, location, password
 USERS = [
-    ("admin", "Morgan Admin", "admin", "SERVICE_DESK", "IT Operations Manager", "HQ", "Admin@123"),
-    ("itsupport", "Alex Kumar", "it_support", "NETWORK", "Network Engineer", "HQ", "Support@123"),
-    ("iam.agent", "Riley Stone", "it_support", "IAM", "Identity Engineer", "HQ", "Support@123"),
-    ("mail.agent", "Jordan Blake", "it_support", "EMAIL", "Messaging Engineer", "HQ", "Support@123"),
-    ("hw.agent", "Casey Lin", "it_support", "HARDWARE", "Hardware Technician", "HQ", "Support@123"),
-    ("sec.agent", "Taylor Reyes", "it_support", "SECURITY", "Security Analyst", "HQ", "Support@123"),
-    ("dba.agent", "Sam Okoro", "it_support", "DATABASE", "Database Administrator", "HQ", "Support@123"),
-    ("ops.agent", "Drew Park", "it_support", "SERVER_OPS", "Site Reliability Engineer", "HQ", "Support@123"),
-    ("app.agent", "Quinn Ellis", "it_support", "SOFTWARE", "Application Support Analyst", "HQ", "Support@123"),
-    ("print.agent", "Robin Hale", "it_support", "PRINT", "Print Services Technician", "HQ", "Support@123"),
-    ("desk.agent", "Jamie Fox", "it_support", "SERVICE_DESK", "Service Desk Analyst", "HQ", "Support@123"),
+    ("admin", "Morgan Admin", "admin", "SERVICE_DESK", "IT Operations Manager", "Pune HQ", "Admin@123"),
+    ("itsupport", "Alex Kumar", "it_support", "NETWORK", "Network Engineer", "Bengaluru Office", "Support@123"),
+    ("iam.agent", "Rohan Deshmukh", "it_support", "IAM", "Identity Engineer", "Pune HQ", "Support@123"),
+    ("mail.agent", "Meenakshi Sundaram", "it_support", "EMAIL", "Messaging Engineer", "Bengaluru Office", "Support@123"),
+    ("hw.agent", "Vikramaditya Joshi", "it_support", "HARDWARE", "Hardware Technician", "Pune HQ", "Support@123"),
+    ("sec.agent", "Tanya Kulkarni", "it_support", "SECURITY", "Security Analyst", "Bengaluru Office", "Support@123"),
+    ("dba.agent", "Sandeep Tiwari", "it_support", "DATABASE", "Database Administrator", "Pune HQ", "Support@123"),
+    ("ops.agent", "Karthik Subramanian", "it_support", "SERVER_OPS", "Site Reliability Engineer", "Chennai Plant", "Support@123"),
+    ("app.agent", "Shreya Banerjee", "it_support", "SOFTWARE", "Application Support Analyst", "Bengaluru Office", "Support@123"),
+    ("print.agent", "Pranav Gokhale", "it_support", "PRINT", "Print Services Technician", "Pune HQ", "Support@123"),
+    ("desk.agent", "Aditi Chawla", "it_support", "SERVICE_DESK", "Service Desk Analyst", "Hyderabad Hub", "Support@123"),
+    ("aarav.sharma", "Aarav Sharma", "it_support", "SERVICE_DESK", "Service Desk Engineer", "Bengaluru Office", "Support@123"),
     ("johndoe", "John Doe", "employee", "BU_ENGINEERING", "Software Engineer", "NYC Campus", "Employee@123"),
     ("arivera", "Alex Rivera", "employee", "BU_DESIGN", "Staff Product Designer", "NYC Campus", "Employee@123"),
     ("schen", "Sarah Chen", "employee", "BU_ENGINEERING", "Backend Engineer", "Core Infra", "Employee@123"),
@@ -101,6 +102,11 @@ USERS = [
     ("gadams", "Grace Adams", "employee", "BU_FINANCE", "Accounts Payable Lead", "HQ", "Employee@123"),
     ("kwright", "Kai Wright", "employee", "BU_ENGINEERING", "QA Engineer", "Remote", "Employee@123"),
     ("bcooper", "Blair Cooper", "employee", "BU_SALES", "Sales Manager", "HQ", "Employee@123"),
+    ("diya.desai", "Diya Desai", "employee", "BU_ENGINEERING", "Frontend Engineer", "Pune HQ", "Employee@123"),
+    ("kabir.verma", "Kabir Verma", "employee", "BU_DESIGN", "Product Designer", "Bengaluru Office", "Employee@123"),
+    ("anushka.nair", "Anushka Nair", "employee", "BU_FINANCE", "Finance Analyst", "Mumbai Office", "Employee@123"),
+    ("siddharth.rao", "Siddharth Rao", "employee", "BU_SALES", "Solutions Consultant", "Hyderabad Hub", "Employee@123"),
+    ("neha.chatterjee", "Neha Chatterjee", "employee", "BU_HR", "People Operations Partner", "Pune HQ", "Employee@123"),
 ]
 
 
@@ -113,6 +119,9 @@ def parse_front_matter(text: str) -> tuple[dict, str]:
 
 
 async def seed_reference(db, demo_users: bool = True) -> dict:
+    catalog = json.loads((DATA / "seed" / "reference_catalog.json").read_text(encoding="utf-8"))
+    cat_keywords = catalog.get("category_keywords", {})
+
     roles = {}
     for name, (desc, perms) in ROLES.items():
         role = (await db.execute(select(Role).where(Role.name == name))).scalar_one_or_none()
@@ -133,7 +142,63 @@ async def seed_reference(db, demo_users: bool = True) -> dict:
         c = (await db.execute(select(TicketCategory).where(TicketCategory.name == cat))).unique().scalar_one_or_none()
         if c is None:
             db.add(TicketCategory(name=cat, description=CATEGORY_DESCRIPTIONS[cat], department_id=depts[dept_code].id,
-                                  keywords=DEFAULT_KEYWORDS[cat]))
+                                  keywords=cat_keywords.get(cat, [cat.lower()])))
+    await db.flush()
+    cats = {c.name: c for c in (await db.execute(select(TicketCategory))).unique().scalars()}
+
+    # Classification intents (database-backed rules)
+    existing_intents = set((await db.execute(select(ClassificationIntent.name))).scalars().all())
+    for idx, row in enumerate(catalog.get("intents", [])):
+        if row["name"] in existing_intents or row["category"] not in cats:
+            continue
+        db.add(ClassificationIntent(
+            name=row["name"], category_id=cats[row["category"]].id, label=row["label"],
+            patterns=row["patterns"], priority_order=idx, is_active=True,
+        ))
+
+    # External cloud services (database-backed outage/news monitoring)
+    existing_services = set((await db.execute(select(ExternalService.key))).scalars().all())
+    for svc in catalog.get("external_services", []):
+        if svc["key"] in existing_services:
+            continue
+        db.add(ExternalService(
+            key=svc["key"], label=svc["label"], keywords=svc["keywords"], title_terms=svc["title_terms"],
+            news_query=svc["news_query"], status_kind=svc.get("status_kind"), status_url=svc.get("status_url"),
+            default_categories=svc.get("default_categories", []),
+            show_on_dashboard=svc.get("show_on_dashboard", True), is_active=True,
+        ))
+
+    # Chat intake & starter prompts
+    existing_prompts = set((await db.execute(select(ChatPrompt.kind, ChatPrompt.key))).all())
+    for p in catalog.get("chat_prompts", []):
+        if (p["kind"], p["key"]) in existing_prompts:
+            continue
+        db.add(ChatPrompt(
+            kind=p["kind"], key=p["key"], prompt_text=p["prompt_text"],
+            quick_replies=p.get("quick_replies", []), sort_order=p.get("sort_order", 0), is_active=True,
+        ))
+
+    # Monitored internal endpoints (from service_catalog.json if present)
+    svc_path = DATA / "service_catalog.json"
+    if svc_path.exists():
+        existing_ep = set((await db.execute(select(MonitoredEndpoint.name))).scalars().all())
+        for ep in json.loads(svc_path.read_text(encoding="utf-8")).get("services", []):
+            if ep["name"] in existing_ep:
+                continue
+            db.add(MonitoredEndpoint(
+                name=ep["name"], label=ep["label"], probe_type=ep.get("type", "tcp"),
+                host=ep.get("host"), port=ep.get("port"), url=ep.get("url"),
+                categories=ep.get("categories", []), enabled=ep.get("enabled", True),
+            ))
+
+    # Corporate email domains
+    existing_domains = set((await db.execute(select(AllowedDomain.domain))).scalars().all())
+    for dom in catalog.get("allowed_domains", []):
+        dname = dom["domain"].strip().lower()
+        if dname in existing_domains:
+            continue
+        db.add(AllowedDomain(domain=dname, organization_name=dom.get("organization_name"), is_active=True))
+
     users = {}
     for username, full, role, dept, title, loc, pw in (USERS if demo_users else []):
         u = (await db.execute(select(User).where(User.username == username))).unique().scalar_one_or_none()
@@ -143,7 +208,6 @@ async def seed_reference(db, demo_users: bool = True) -> dict:
             db.add(u)
         users[username] = u
     await db.flush()
-    cats = {c.name: c for c in (await db.execute(select(TicketCategory))).unique().scalars()}
     return {"users": users, "categories": cats, "departments": depts}
 
 
@@ -197,18 +261,21 @@ async def seed_history(db, ref: dict) -> int:
     group_solution: dict = {}
     staff_by_dept = {u.department_id: u for u in users.values() if u.role_name == "it_support"}
     now = utcnow()
+    intent_rows = list((await db.execute(select(ClassificationIntent).order_by(ClassificationIntent.priority_order))).scalars())
+    intents_map = {i.name: i.label for i in intent_rows}
     for row in sorted(spec, key=lambda r: -r["days_ago"]):
         cat = cats[row["category"]]
         user = users[row["user"]]
         text = f"{row['title']}. {row['description']}"
         created = now - timedelta(days=row["days_ago"], hours=3)
+        detected_intent = detect_intent(text, cat.name, intent_rows)
         ticket = await ticket_svc.create_ticket(
             db, user=user, title=row["title"], description=row["description"], category_id=cat.id,
-            intent=detect_intent(text, cat.name), sub_category=None, entities=extract_entities(text),
+            intent=detected_intent, sub_category=None, entities=extract_entities(text),
             ai_confidence=0.9, classification_method="rules", system_priority=row["priority"],
             priority_confidence=0.9, priority_reason="historical import", status=TicketStatus.NEW,
             source="historical_import")
-        ticket.sub_category = next((i[2] for i in INTENTS if i[0] == ticket.intent), None)
+        ticket.sub_category = intents_map.get(ticket.intent) if ticket.intent else None
         ticket.created_at = created
         res = row.get("resolution")
         if res is None:

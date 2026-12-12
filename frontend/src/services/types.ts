@@ -12,8 +12,17 @@ export interface User {
   job_title: string | null;
   location: string | null;
   is_active: boolean;
+  must_change_password?: boolean;
+  mfa_enabled?: boolean;
   created_at: string;
   last_login_at: string | null;
+}
+
+export interface AuthConfig {
+  allow_self_registration: boolean;
+  sso_enabled: boolean;
+  sso_provider_name: string;
+  allowed_domains: string[];
 }
 
 export interface Sla {
@@ -131,6 +140,26 @@ export interface PriorityAssessment {
   method: string;
 }
 
+export interface ExternalOutageNewsItem {
+  title: string;
+  source: string;
+  published_at: string | null;
+  hours_ago: number | null;
+  url: string;
+}
+
+export interface ExternalServiceStatus {
+  key: string;
+  label: string;
+  status: "outage" | "news_reported" | "operational";
+  active_now: boolean;
+  is_disrupted: boolean;
+  official_summary: string | null;
+  news: ExternalOutageNewsItem[];
+  summary: string;
+  checked_at: string;
+}
+
 export interface ChatPayload {
   alerts?: Alert[];
   progress?: ProgressStep[];
@@ -141,6 +170,7 @@ export interface ChatPayload {
   incident?: { number: string; title: string; status?: string; created?: boolean; reports?: number };
   duplicate?: { number: string; title: string; status: string; similarity: number };
   similar?: { number: string; title: string; status: string; similarity: number }[];
+  external_outage?: ExternalServiceStatus[];
   agent?: { state: string; attempt: number; routing_level: string | null; run_id: number };
   priority_assessment?: PriorityAssessment;
   classification?: { category: string; intent: string | null; confidence: number; method: string; entities: Record<string, string> };

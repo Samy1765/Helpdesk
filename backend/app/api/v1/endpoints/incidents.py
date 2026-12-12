@@ -16,7 +16,7 @@ from app.database import get_db
 from app.models.agent import Incident
 from app.models.ticket import Ticket, TicketEvent
 from app.models.user import User
-from app.services import correlation, tickets as ticket_svc
+from app.services import correlation, outage_news, tickets as ticket_svc
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
 
@@ -54,6 +54,13 @@ async def list_incidents(state: Literal["active", "resolved", "all"] = "active",
     rows = (await db.execute(q.order_by(Incident.last_reported.desc()).limit(100))).unique().scalars().all()
     counts = await _counts(db, [i.id for i in rows])
     return [incident_out(i, counts.get(i.id, 0)) for i in rows]
+
+
+@router.get("/external-status")
+async def external_status(refresh: bool = False, db: AsyncSession = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    """Live public status & recent online outage news for common corporate cloud services."""
+    return await outage_news.get_external_service_overview(db, refresh=refresh)
 
 
 @router.get("/{incident_id}")

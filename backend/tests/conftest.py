@@ -26,6 +26,9 @@ os.environ.update({
     "RATE_LIMIT_REGISTER_PER_HOUR": "100000",
     "RATE_LIMIT_LOGIN_FAILURES_PER_IP": "100000",
     "RATE_LIMIT_CHAT_PER_MINUTE": "100000",
+    "ALLOW_SELF_REGISTRATION": "true",
+    "ALLOWED_EMAIL_DOMAINS": "",
+    "SSO_ENABLED": "false",
 })
 
 import pytest_asyncio  # noqa: E402

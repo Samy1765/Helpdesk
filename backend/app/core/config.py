@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     RATE_LIMIT_REGISTER_PER_HOUR: int = 10       # self-registrations per client IP
     RATE_LIMIT_CHAT_PER_MINUTE: int = 20         # chat messages / portal tickets per user
     ALLOW_SELF_REGISTRATION: bool = True
+    ALLOWED_EMAIL_DOMAINS: str = ""
+    SSO_ENABLED: bool = False
+    SSO_PROVIDER_NAME: str = "Corporate SSO"
+    SSO_CLIENT_ID: str = ""
+    SSO_CLIENT_SECRET: str = ""
+    SSO_ISSUER_URL: str = ""
+    SSO_ALLOWED_TENANT_ID: str = ""
     MAX_REQUEST_KB: int = 1024                   # JSON bodies; uploads are capped by MAX_UPLOAD_MB
     # Swagger / ReDoc / OpenAPI schema; blank = enabled everywhere except production
     API_DOCS_ENABLED: Optional[bool] = None
@@ -112,6 +119,8 @@ class Settings(BaseSettings):
     # ---- Agent ----
     AGENT_MAX_ATTEMPTS: int = 2
     AGENT_TOOLS_ENABLED: bool = True
+    EXTERNAL_OUTAGE_NEWS_ENABLED: bool = True
+    EXTERNAL_OUTAGE_CACHE_SECONDS: int = 300
     SERVICE_CATALOG_FILE: str = str(PROJECT_DIR / "data" / "service_catalog.json")
 
     # ---- Attachments ----

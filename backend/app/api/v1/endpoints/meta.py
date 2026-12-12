@@ -9,15 +9,17 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.serializers import incident_out, iso, ticket_out
+from app.core.config import get_settings
 from app.core.deps import get_current_user, is_staff
 from app.database import get_db, utcnow
 from app.agents.state_machine import PROGRESS_STEPS
 from app.models.agent import AgentAction, AgentRun, Incident
+from app.models.catalog import ChatPrompt
 from app.models.department import Department
 from app.models.knowledge import KnowledgeDocument
 from app.models.ticket import Ticket, TicketCategory, TicketEvent, TicketStatus
 from app.models.user import User
-from app.services import analytics
+from app.services import analytics, corporate
 from app.services.correlation import as_aware
 
 router = APIRouter(tags=["Dashboard & reference data"])
@@ -126,3 +128,24 @@ async def departments(db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(Department).where(Department.is_active.is_(True))
                              .order_by(Department.name))).scalars().all()
     return [{"id": d.id, "name": d.name, "is_support_team": d.is_support_team} for d in rows]
+
+
+@router.get("/meta/auth-config")
+async def auth_config(db: AsyncSession = Depends(get_db)):
+    s = get_settings()
+    domains = await corporate.active_corporate_domains(db)
+    return {
+        "allow_self_registration": s.ALLOW_SELF_REGISTRATION,
+        "sso_enabled": corporate.sso_ready(),
+        "sso_provider_name": s.SSO_PROVIDER_NAME,
+        "allowed_domains": domains,
+    }
+
+
+@router.get("/meta/chat-starters")
+async def chat_starters(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = (await db.execute(
+        select(ChatPrompt).where(ChatPrompt.kind == "starter", ChatPrompt.is_active.is_(True))
+        .order_by(ChatPrompt.sort_order, ChatPrompt.id)
+    )).scalars().all()
+    return [{"key": r.key, "text": r.prompt_text} for r in rows]

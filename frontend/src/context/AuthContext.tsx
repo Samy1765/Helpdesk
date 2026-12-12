@@ -5,7 +5,7 @@ import type { User } from "../services/types";
 interface AuthState {
   user: User | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<User>;
+  login: (username: string, password: string, mfaCode?: string) => Promise<User>;
   register: (data: { email: string; username: string; password: string; full_name: string; department_id?: number | null; job_title?: string }) => Promise<User>;
   logout: () => Promise<void>;
   /** Changing the password signs out every session; the response carries tokens for a fresh one. */
@@ -32,8 +32,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshUser().finally(() => setLoading(false));
   }, [refreshUser]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const r = await api.post<TokenResponse>("/auth/login", { username, password });
+  const login = useCallback(async (username: string, password: string, mfaCode?: string) => {
+    const r = await api.post<TokenResponse>("/auth/login", { username, password, mfa_code: mfaCode || undefined });
     tokens.set(r.access_token, r.refresh_token);
     setUser(r.user);
     return r.user;

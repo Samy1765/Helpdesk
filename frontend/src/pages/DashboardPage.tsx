@@ -51,10 +51,10 @@ export default function DashboardPage() {
       ))}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatTile label="Open requests" value={mine.open} to="/tickets?scope=open" />
-        <StatTile label="Waiting for you" value={mine.awaiting_me} hint={mine.awaiting_me ? "Confirm a fix or approve an action" : "Nothing to do"} to="/tickets?scope=open" />
-        <StatTile label="Resolved" value={mine.resolved} hint="All time" to="/tickets?scope=closed" />
-        <StatTile label="Average time to resolve" value={duration(mine.avg_resolution_minutes)} hint="Your resolved requests" />
+        <StatTile label="Open requests" value={mine.open} hint={mine.open ? "Currently being handled" : "No active requests"} to="/tickets?scope=open" />
+        <StatTile label="Needs your reply" value={mine.awaiting_me} hint={mine.awaiting_me ? "Check a suggested fix or approve a step" : "All caught up"} to="/tickets?scope=open" />
+        <StatTile label="Resolved" value={mine.resolved} hint="Completed requests" to="/tickets?scope=closed" />
+        <StatTile label="Typical fix time" value={duration(mine.avg_resolution_minutes)} hint="Average across your resolved requests" />
       </div>
 
       {isStaff && s && (
@@ -100,7 +100,7 @@ export default function DashboardPage() {
           )}
         </Section>
 
-        <Section title="Popular guides" actions={<Link to="/knowledge-base" className="text-sm font-medium text-brand hover:underline">Knowledge base</Link>}>
+        <Section title="Helpful guides" description="Step-by-step IT fixes you can try right away." actions={<Link to="/knowledge-base" className="text-sm font-medium text-brand hover:underline">Knowledge base</Link>}>
           <ul className="card divide-y divide-line">
             {data.guides.map((g) => (
               <li key={g.id}>

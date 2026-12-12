@@ -98,7 +98,7 @@ function TicketSearch() {
       onSubmit={(e) => { e.preventDefault(); if (q.trim()) { navigate(`/tickets?q=${encodeURIComponent(q.trim())}`); setQ(""); } }}>
       <label htmlFor="global-search" className="sr-only">Find a ticket</label>
       <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-meta" aria-hidden />
-      <input id="global-search" className="input py-1 pl-8" placeholder="Find a ticket by number or subject" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input id="global-search" className="input py-1 pl-8" placeholder="Search tickets by ID or keyword" value={q} onChange={(e) => setQ(e.target.value)} />
     </form>
   );
 }
@@ -118,8 +118,8 @@ export default function Layout() {
     <nav aria-label="Main" className="flex flex-col gap-1">
       {items.map(({ to, label, icon: Icon }) => (
         <NavLink key={to} to={to}
-          className={({ isActive }) => `flex items-center gap-3 rounded-sm px-3 py-2 text-sm font-medium ${
-            isActive ? "bg-brand-soft text-brand" : "text-body hover:bg-muted hover:text-ink"}`}>
+          className={({ isActive }) => `flex items-center gap-3 rounded-sm border px-3 py-2 text-sm font-medium transition-colors ${
+            isActive ? "border-brand-line bg-brand-soft text-brand" : "border-transparent text-body hover:bg-muted hover:text-ink"}`}>
           <Icon className="size-4" aria-hidden /> {label}
         </NavLink>
       ))}
@@ -131,7 +131,9 @@ export default function Layout() {
       <Avatar name={user.full_name} />
       <Link to="/profile" className="min-w-0 flex-1 rounded-sm hover:underline">
         <span className="block truncate text-sm font-medium text-ink">{user.full_name}</span>
-        <span className="block truncate text-xs text-meta" title={user.department || undefined}>{ROLE_LABEL[user.role]}</span>
+        <span className="block truncate text-xs text-meta" title={user.department || undefined}>
+          {user.department || ROLE_LABEL[user.role]}
+        </span>
       </Link>
       <button className="btn-ghost btn-icon" onClick={doLogout} aria-label="Sign out" title="Sign out"><LogOut className="size-4" aria-hidden /></button>
     </div>

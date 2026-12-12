@@ -37,7 +37,7 @@ from app.models import (
     TicketCategory, TicketEscalation, TicketEvent, TicketFeedback, TicketMessage, TicketSolution, TicketStatus,
     TroubleshootingStep, User,
 )
-from app.services.classification import INTENT_LABELS
+from app.services.classification import load_intent_labels
 from app.services.knowledge import chunk_markdown, is_procedure, steps_from_text
 from app.tools.registry import get_tool
 
@@ -492,12 +492,14 @@ class DemoBuilder:
         self.kb_steps: dict[str, list[str]] = {}
         self.pending_duplicate_notes: list[tuple[Ticket, Ticket]] = []
         self._rr: dict[int, int] = {}
+        self.intent_labels: dict[str, str] = {}
 
     def count(self, key: str, n: int = 1) -> None:
         self.counts[key] = self.counts.get(key, 0) + n
 
     # ---------------- people
     async def people(self) -> None:
+        self.intent_labels = await load_intent_labels(self.db)
         roles = {r.name: r for r in (await self.db.execute(select(Role))).scalars()}
         for name, code in BUSINESS_UNITS:
             d = (await self.db.execute(select(Department).where(Department.code == code))).scalar_one_or_none()
@@ -621,7 +623,7 @@ class DemoBuilder:
         scope = "Single user affected" if priority in ("low", "medium") else "Blocks the user's work"
         return Ticket(
             ticket_number=f"TMP-{self.rng.getrandbits(48):x}", user_id=user.id, title=title, description=report,
-            category_id=cat.id, sub_category=INTENT_LABELS.get(tpl.intent), intent=tpl.intent, entities={},
+            category_id=cat.id, sub_category=self.intent_labels.get(tpl.intent), intent=tpl.intent, entities={},
             ai_confidence=round(self.rng.uniform(0.72, 0.97), 3), classification_method="rules",
             user_priority=user_priority, system_priority=priority, priority=priority,
             priority_confidence=round(self.rng.uniform(0.6, 0.9), 2),
@@ -1002,7 +1004,7 @@ class DemoBuilder:
                 report = self.rng.choice(spec.reports)
                 t = Ticket(ticket_number=f"TMP-{self.rng.getrandbits(48):x}", user_id=user.id,
                            title=f"{spec.category} issue: {report.rstrip('.')}"[:120], description=report,
-                           category_id=cat.id, sub_category=INTENT_LABELS.get(spec.intent), intent=spec.intent, entities={},
+                           category_id=cat.id, sub_category=self.intent_labels.get(spec.intent), intent=spec.intent, entities={},
                            ai_confidence=round(self.rng.uniform(0.75, 0.95), 3), classification_method="rules",
                            system_priority="high", priority="high", priority_confidence=0.8,
                            priority_reason="Several users affected", priority_impact="Several users affected",

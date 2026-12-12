@@ -260,6 +260,22 @@ async def start(db: AsyncSession, ticket: Ticket, user: User, *, intake: dict,
         _decide(run, reason)
         return await _escalate(db, run, ticket, reason, alerts, payload)
 
+    outage_ev = next((e for e in evidence if e["tool"] == "online_outage_check" and isinstance(e.get("details"), dict)), None)
+    if outage_ev:
+        details = outage_ev["details"]
+        if details.get("disrupted_services"):
+            payload["external_outage"] = details["disrupted_services"]
+        if details.get("has_active_outage"):
+            reason = f"Online status / news reports an active external disruption: {details['summary']}"
+            alerts.append({"type": "warning", "message": reason})
+            _decide(run, reason)
+            first = await procedure_for(db, retrieval.chunks[0]) if retrieval.chunks else None
+            interim = generator.from_chunk(first) if first else None
+            return await _escalate(db, run, ticket, reason, alerts, payload, interim=interim)
+        if details.get("has_recent_news"):
+            alerts.append({"type": "info", "message": f"Recent external service news: {details['summary']}"})
+            _decide(run, f"Recent outage news noted: {details['summary'][:160]}")
+
     candidate = await _next_candidate(db, run, ticket, retrieval)
     if candidate is None:
         return await _escalate(db, run, ticket, "No verified solution or safe suggestion available", alerts, payload)
@@ -288,15 +304,22 @@ def _policy_escalation(ticket: Ticket) -> Optional[str]:
 # ---------------------------------------------------------------- diagnostics
 async def _run_diagnostics(db: AsyncSession, run: AgentRun, ticket: Ticket) -> list[dict]:
     evidence: list[dict] = []
-    checks = diagnostics_for(ticket.category_name)
+    checks = await diagnostics_for(db, ticket.category_name)
+    from app.services.outage_news import matching_services
+
+    query_text = f"{ticket.title} {ticket.description}"
+    if await matching_services(db, query_text, category=ticket.category_name):
+        checks.append(("online_outage_check", {"query": query_text[:1000], "category": ticket.category_name}))
     client_env = (run.context or {}).get("client_env") or {}
     if client_env:
         checks.append(("client_environment", {"client": client_env}))
     for tool_name, params in checks:
         action = await run_tool(db, run, ticket, tool_name, params)
         res = action.result or {}
-        evidence.append({"tool": tool_name, "ok": res.get("ok"), "summary": res.get("summary", ""),
-                         "status": action.status})
+        entry = {"tool": tool_name, "ok": res.get("ok"), "summary": res.get("summary", ""), "status": action.status}
+        if "details" in res:
+            entry["details"] = res["details"]
+        evidence.append(entry)
         if action.status in ("executed", "failed"):
             await ticket_svc.add_step(db, ticket, step_key="troubleshoot", title=f"Probe: {_tool_label(tool_name)}",
                                       detail=res.get("summary", ""), status="completed" if res.get("ok") else "failed",

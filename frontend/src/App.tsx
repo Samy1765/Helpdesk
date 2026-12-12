@@ -27,6 +27,7 @@ function Protected({ children, roles }: { children: ReactNode; roles?: Role[] })
   const location = useLocation();
   if (loading) return <FullPageLoading />;
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (user.must_change_password && location.pathname !== "/profile") return <Navigate to="/profile" replace />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
   return <>{children}</>;
 }

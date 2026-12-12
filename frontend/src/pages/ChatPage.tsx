@@ -2,23 +2,18 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Paperclip, RotateCcw, Send, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useApi } from "../hooks/useApi";
 import { api, clientEnvironment } from "../services/api";
 import type { ActionView, ChatPayload, ChatReply, Message, Priority } from "../services/types";
 import {
-  Alerts, ApprovalCard, EscalationNote, IncidentLink, ProgressChecklist, SimilarList, SolutionCard, TicketSummary,
+  Alerts, ApprovalCard, EscalationNote, ExternalOutageCard, IncidentLink, ProgressChecklist, SimilarList, SolutionCard, TicketSummary,
 } from "../components/agent";
 import { ErrorState, FormError, Notice, PageHeader, RichText, SkeletonLines, Spinner } from "../components/ui";
 import { firstName, time } from "../lib/format";
 
 interface Conversation { id: number; stage: string; ticket_id: number | null; ticket_number: string | null; messages: Message[] }
 
-const PRIORITIES: [Priority | "", string][] = [["", "Let the agent assess"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["critical", "Critical"]];
-const STARTERS = [
-  "Outlook closes as soon as I open it",
-  "GlobalProtect VPN drops every few minutes",
-  "My account is locked after a password change",
-  "Print jobs are stuck in the queue",
-];
+const PRIORITIES: [Priority | "", string][] = [["", "Let IT decide"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["critical", "Critical"]];
 
 function latest<K extends keyof ChatPayload>(messages: Message[], key: K): ChatPayload[K] | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -32,7 +27,7 @@ function author(m: Message): string {
   if (m.role === "user") return "You";
   if (m.role === "agent") return m.author ? `${m.author} (IT support)` : "IT support";
   if (m.role === "system") return "Update";
-  return "Help desk agent";
+  return "Support Assistant";
 }
 
 function MessageItem({ m, isLast, busy, onQuick, onDecide }: {
@@ -55,6 +50,7 @@ function MessageItem({ m, isLast, busy, onQuick, onDecide }: {
       {!mine && (
         <div className="w-full max-w-2xl space-y-2">
           <Alerts alerts={p.alerts?.filter((a) => a.type !== "escalation" && a.type !== "incident")} />
+          {!!p.external_outage?.length && <ExternalOutageCard items={p.external_outage} />}
           {p.solution && <SolutionCard solution={p.solution} />}
           {p.approvals?.map((a) => <ApprovalCard key={a.id} action={a} disabled={!isLast || busy} onDecide={(ok) => onDecide(a, ok)} />)}
           {p.escalation && <EscalationNote department={p.escalation.department} assignee={p.escalation.assignee} />}
@@ -77,6 +73,7 @@ function MessageItem({ m, isLast, busy, onQuick, onDecide }: {
 
 export default function ChatPage() {
   const { user } = useAuth();
+  const { data: starters } = useApi<{ key: string; text: string }[]>("/meta/chat-starters");
   const [conv, setConv] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
@@ -173,7 +170,7 @@ export default function ChatPage() {
   return (
     <div>
       <PageHeader title="Get help"
-        description="Describe the problem in your own words. The agent asks at most two questions, tries known fixes first and passes the ticket to the right IT team if it can't solve it."
+        description="Describe what's not working in plain language. We'll ask one or two quick questions if needed, suggest verified fixes, or pass your ticket to the right IT engineer."
         actions={<>
           {canTalkToPerson && <button className="btn-secondary" disabled={busy} onClick={talkToPerson}>Talk to a person</button>}
           <button className="btn-secondary" onClick={newChat}><RotateCcw className="size-4" aria-hidden /> New conversation</button>
@@ -187,11 +184,15 @@ export default function ChatPage() {
                 : !conv ? <SkeletonLines lines={4} />
                   : !messages.length ? (
                     <div className="py-8">
-                      <p className="text-base font-semibold text-ink">What's not working, {firstName(user?.full_name)}?</p>
-                      <p className="mt-1 text-sm text-meta">Include any error message you see. Some common requests:</p>
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {STARTERS.map((s) => <button key={s} className="btn-secondary btn-sm" onClick={() => send(s)}>{s}</button>)}
-                      </div>
+                      <p className="text-base font-semibold text-ink">Hi {firstName(user?.full_name)}, what can we help you with?</p>
+                      <p className="mt-1 text-sm text-meta">
+                        {starters?.length ? "Include any error message you see. Pick an example below or type your own message:" : "Describe your issue below and include any error message you see."}
+                      </p>
+                      {!!starters?.length && (
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {starters.map((s) => <button key={s.key} className="btn-secondary btn-sm" onClick={() => send(s.text)}>{s.text}</button>)}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <ol className="space-y-6">
@@ -200,7 +201,7 @@ export default function ChatPage() {
                       ))}
                     </ol>
                   )}
-              {busy && <p className="mt-4 flex items-center gap-2 text-sm text-meta"><Spinner /> Checking known fixes and similar tickets</p>}
+              {busy && <p className="mt-4 flex items-center gap-2 text-sm text-meta"><Spinner /> Looking up verified fixes and checking for related issues...</p>}
               <div ref={bottom} />
             </div>
 

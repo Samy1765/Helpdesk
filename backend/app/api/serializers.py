@@ -27,6 +27,7 @@ def user_out(u: User) -> dict:
         "id": u.id, "email": u.email, "username": u.username, "full_name": u.full_name, "role": u.role_name,
         "department": u.department.name if u.department else None, "department_id": u.department_id,
         "job_title": u.job_title, "location": u.location, "is_active": u.is_active,
+        "must_change_password": bool(u.must_change_password), "mfa_enabled": bool(u.mfa_enabled),
         "created_at": iso(u.created_at), "last_login_at": iso(u.last_login_at),
     }
 

@@ -30,7 +30,7 @@ from app.models.ticket import SolutionConfidence, Ticket, TicketStatus
 from app.models.user import User
 from app.rag.retriever import TicketHit, similar_tickets
 from app.services import knowledge, tickets as ticket_svc
-from app.services.classification import INTENT_LABELS
+from app.services.classification import load_intent_labels
 from app.services.priority import LEVELS, RANK
 from app.vector_store.manager import ticket_text
 
@@ -135,7 +135,8 @@ async def _create_incident(db: AsyncSession, ticket: Ticket, members: list[Ticke
     all_tickets = [ticket] + [m.ticket for m in members]
     top_priority = max((t.priority or "medium" for t in all_tickets), key=lambda p: RANK.get(p, 1))
     priority = LEVELS[max(RANK.get(top_priority, 1), RANK["high"])]  # multi-user impact is at least HIGH
-    label = INTENT_LABELS.get(ticket.intent or "", ticket.title)
+    labels = await load_intent_labels(db)
+    label = labels.get(ticket.intent or "", ticket.title)
     inc = Incident(
         incident_number=f"INCIDENT-{cat}-{count + 1:03d}",
         title=f"{label} - multiple users affected",

@@ -21,20 +21,20 @@ export function Badge({ tone = "neutral", children, className = "" }:
 
 const STATUS: Record<string, [string, Tone]> = {
   new: ["New", "neutral"],
-  ai_analysis: ["Agent working", "brand"],
-  troubleshooting: ["Agent working", "brand"],
-  awaiting_user: ["Waiting on employee", "warn"],
-  awaiting_approval: ["Waiting for approval", "warn"],
-  escalated: ["Escalated", "brand"],
+  ai_analysis: ["Reviewing", "brand"],
+  troubleshooting: ["Checking fixes", "brand"],
+  awaiting_user: ["Needs your reply", "warn"],
+  awaiting_approval: ["Needs approval", "warn"],
+  escalated: ["With IT team", "brand"],
   assigned: ["Assigned", "brand"],
   in_progress: ["In progress", "brand"],
   resolved: ["Resolved", "ok"],
   closed: ["Closed", "neutral"],
   duplicate: ["Duplicate", "neutral"],
-  linked_incident: ["Part of incident", "warn"],
+  linked_incident: ["Part of outage", "warn"],
   active: ["Active", "crit"],
   investigating: ["Investigating", "warn"],
-  pending_approval: ["Waiting for approval", "warn"],
+  pending_approval: ["Needs approval", "warn"],
   approved: ["Approved", "ok"],
   rejected: ["Declined", "neutral"],
 };
@@ -67,7 +67,7 @@ export function TicketId({ number, to }: { number: string; to?: string }) {
 /** Trust label for knowledge: who stands behind a fix */
 const TRUST: Record<string, [string, Tone]> = {
   admin_verified: ["Verified by IT", "ok"], human_verified: ["Verified by IT", "ok"],
-  user_confirmed: ["Confirmed by employees", "brand"], ai_generated: ["AI suggestion, not reviewed", "warn"],
+  user_confirmed: ["Confirmed by colleagues", "brand"], ai_generated: ["Unreviewed suggestion", "warn"],
 };
 
 export function TrustBadge({ level }: { level: string }) {

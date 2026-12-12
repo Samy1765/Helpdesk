@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents import troubleshooting_agent as agent
 from app.agents.state_machine import AgentState
 from app.core.logging import get_logger
+from app.models.catalog import ChatPrompt
 from app.models.conversation import Conversation
 from app.models.ticket import TicketMessage
 from app.models.user import User
@@ -34,32 +35,19 @@ GENERIC_INTENTS = {None, "vpn_connection_failure", "email_access_failure", "prin
                    "software_crash", "laptop_hardware_failure", "server_performance", "database_access",
                    "network_outage", "password_reset"}
 
-SYMPTOM_QUESTIONS: dict[str, tuple[str, list[str]]] = {
-    "VPN": ("I can help with that. Does the VPN fail immediately, or does it connect and then disconnect?",
-            ["Fails instantly on MFA / login", "Connects then drops out", "Shows an error code", "Can't reach the gateway at all"]),
-    "Network": ("Is this on Wi-Fi, a wired connection, or both - and do other devices on the same network work?",
-                ["Wi-Fi only", "Wired only", "Nothing connects at all", "Connected but very slow"]),
-    "Password": ("Which of these best describes what happens when you try to sign in?",
-                 ["My account is locked", "I forgot my password", "My password expired", "MFA / authenticator problem"]),
-    "Email": ("What happens when you try to use email?",
-              ["Outlook crashes or won't open", "Can't send or receive mail", "Web mail fails too", "Calendar / Teams not syncing"]),
-    "Printer": ("What happens when you try to print?",
-                ["Jobs stuck in the queue", "Paper jam / error light", "Printer shows offline", "Need to add a printer"]),
-    "Hardware": ("What's happening with the device?",
-                 ["Won't power on or charge", "Screen / display problem", "Keyboard, mouse or dock", "Physically damaged"]),
-    "Software": ("What happens with the application?",
-                 ["It crashes or freezes", "It won't install / update", "License or activation error", "I need new software"]),
-    "Security": ("Thanks for reporting this - please don't click any more links. What did you notice?",
-                 ["Suspicious email, I didn't click", "I clicked a link / entered my password", "Pop-ups or strange behaviour", "Unknown sign-in alert"]),
-    "Server": ("Which server or service is affected, and what do users see?",
-               ["It's completely down", "Very slow responses", "HTTP 500 / 503 errors", "Disk space alerts"]),
-    "Database": ("Which database or application is it, and what do you see?",
-                 ["Can't connect / log in", "Queries slow or timing out", "Database appears down", "Permission denied"]),
-}
-DEFAULT_SYMPTOM = ("Could you tell me a bit more - what were you trying to do, and what happened instead "
-                   "(including any error message)?", [])
-SCOPE_QUESTION = ("Is anyone else affected?", ["Just me", "A few colleagues", "My whole team / department",
-                                               "Everyone in the company"])
+
+async def _get_prompt(db: AsyncSession, kind: str, key: str, fallback: Optional[str] = None) -> tuple[str, list[str]]:
+    row = (await db.execute(
+        select(ChatPrompt).where(ChatPrompt.kind == kind, ChatPrompt.key == key, ChatPrompt.is_active.is_(True))
+        .limit(1)
+    )).scalar_one_or_none()
+    if row is None and fallback:
+        row = (await db.execute(
+            select(ChatPrompt).where(ChatPrompt.kind == fallback, ChatPrompt.is_active.is_(True)).limit(1)
+        )).scalar_one_or_none()
+    if row is None:
+        return "Could you share a bit more detail about the problem?", []
+    return row.prompt_text, list(row.quick_replies or [])
 
 # Intake messages and clarifying answers are appended; keep the total inside TicketDraft's 8,000-character limit
 MAX_DESCRIPTION_CHARS = 7500
@@ -191,7 +179,8 @@ async def _handle_intake(db, user: User, conv: Conversation, text: str, user_pri
     classification = await cls_svc.classify(description, db)
     if classification.method == "default" and len(description.split()) < 5:
         conv.slots = slots
-        return await _reply(db, conv, DEFAULT_SYMPTOM[0])
+        prompt_text, _ = await _get_prompt(db, "default_symptom", "default")
+        return await _reply(db, conv, prompt_text)
 
     slots["category"] = classification.category
     slots["pending"] = _plan_questions(description, classification)
@@ -219,9 +208,9 @@ async def _ask_next_or_create(db, user: User, conv: Conversation) -> ChatReply:
         conv.slots = slots
         conv.stage = "clarifying"
         if q == "symptom":
-            text, options = SYMPTOM_QUESTIONS.get(slots.get("category") or "", DEFAULT_SYMPTOM)
+            text, options = await _get_prompt(db, "symptom_question", slots.get("category") or "", fallback="default_symptom")
         else:
-            text, options = SCOPE_QUESTION
+            text, options = await _get_prompt(db, "scope_question", "scope")
         progress = [{"key": "understand", "label": "Understanding issue", "status": "running"},
                     {"key": "classify", "label": "Classifying category", "status": "done" if slots.get("category") else "running"}]
         return await _reply(db, conv, text, quick_replies=options,

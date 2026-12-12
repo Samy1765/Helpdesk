@@ -19,112 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.llm import router as llm
 from app.llm.untrusted import UNTRUSTED_RULES, untrusted
+from app.models.catalog import ClassificationIntent
 from app.models.ticket import TicketCategory
 
 logger = get_logger(__name__)
 
 LLM_CLASSIFY_BELOW = 0.60
-
-# (intent, category, human label, regex patterns)
-INTENTS: list[tuple[str, str, str, list[str]]] = [
-    ("vpn_mfa_failure", "VPN", "VPN authentication / MFA failure",
-     [r"vpn.*(mfa|2fa|two.factor|authenticat|sec_auth|token|okta|duo)", r"(mfa|2fa).*vpn"]),
-    ("vpn_disconnection", "VPN", "VPN keeps disconnecting",
-     [r"vpn.*(disconnect|drops?|dropping|cuts? out|keeps? (losing|dropping))", r"(connects?|connected) (and |then )+.*(drop|disconnect)"]),
-    ("vpn_connection_failure", "VPN", "VPN connection failure",
-     [r"vpn", r"anyconnect|globalprotect|forticlient"]),
-    ("account_locked", "Password", "Account locked out",
-     [r"(account|user).*(locked|disabled|blocked)", r"locked out"]),
-    ("mfa_issue", "Password", "MFA / authenticator problem",
-     [r"(mfa|2fa|authenticator|otp|one.time code).*(not|lost|new phone|fail|reset)", r"new phone.*(authenticator|mfa)"]),
-    ("password_reset", "Password", "Password reset request",
-     [r"(reset|change|forgot|forgotten|expired?).*password", r"password.*(reset|expired?|forgot|not working|incorrect)"]),
-    ("phishing_report", "Security", "Suspicious email / phishing report",
-     [r"phish", r"suspicious (email|link|message|attachment)", r"(fake|spoofed) (email|login page)",
-      r"clicked (a|the) link|entered my (password|credentials)|was (fake|a scam)|scam"]),
-    ("malware_suspected", "Security", "Suspected malware infection",
-     [r"virus|malware|ransomware|trojan|pop.?ups? .*(everywhere|keep)|files? (encrypted|renamed)"]),
-    ("unauthorized_access", "Security", "Unauthorized access / compromised account",
-     [r"(unauthori[sz]ed|unknown|strange) (login|access|sign.?in)", r"(hacked|compromised)"]),
-    ("calendar_sync", "Email", "Calendar / Teams sync issue",
-     [r"calendar.*(sync|not (show|updat))", r"(meeting|invite).*(not|missing)"]),
-    ("outlook_crash", "Email", "Outlook crashing",
-     [r"outlook.*(crash|freez|hang|not respond|closes)"]),
-    ("email_send_receive", "Email", "Cannot send or receive email",
-     [r"(email|mail|outlook).*(not|can.?t|cannot|unable).*(send|receiv|deliver)", r"(bounce|undeliverable|stuck in outbox)"]),
-    ("email_access_failure", "Email", "Cannot access email",
-     [r"(email|mail|outlook|mailbox|inbox|exchange)"]),
-    ("paper_jam", "Printer", "Printer paper jam",
-     [r"paper jam|jammed"]),
-    ("printer_driver", "Printer", "Printer driver / setup issue",
-     [r"(printer|print).*(driver|install|add|setup|set up|offline)"]),
-    ("printer_not_printing", "Printer", "Printer not printing",
-     [r"print|scanner|toner|spooler"]),
-    ("database_outage", "Database", "Database outage",
-     [r"(database|db|sql).*(down|outage|unavailable|offline|crash)"]),
-    ("database_performance", "Database", "Database performance degradation",
-     [r"(database|db|query|sql).*(slow|timeout|timing out|deadlock|lock)"]),
-    ("database_access", "Database", "Database access problem",
-     [r"database|sql|oracle|postgres|mysql|mongodb|db access|schema|table"]),
-    ("server_outage", "Server", "Server / service outage",
-     [r"(server|service|site|portal|intranet|sharepoint|website|web app|application server|host).*(down|outage|unreachable|not responding|50[0234])",
-      r"\b50[234]\b|service unavailable|bad gateway|gateway timeout"]),
-    ("disk_space", "Server", "Server disk space exhaustion",
-     [r"(disk|drive|volume|storage).*(full|space|capacity)"]),
-    ("server_performance", "Server", "Server performance degradation",
-     [r"server|cpu|memory usage|load average|iis|nginx|apache|tomcat"]),
-    ("bsod", "Hardware", "Blue screen / system crash",
-     [r"blue screen|bsod|stop code|kernel panic"]),
-    ("battery_issue", "Hardware", "Battery / charging issue",
-     [r"battery|charg(er|ing)|power adapter|won.?t turn on|not turning on"]),
-    ("display_issue", "Hardware", "Display / monitor issue",
-     [r"(screen|monitor|display).*(flicker|black|blank|crack|no signal|dim|lines)"]),
-    ("peripheral_issue", "Hardware", "Peripheral device issue",
-     [r"keyboard|mouse|headset|webcam|docking|dock|usb"]),
-    ("laptop_hardware_failure", "Hardware", "Laptop / desktop hardware failure",
-     [r"laptop|desktop|computer|overheat|fan|hard drive|ssd|ram"]),
-    ("license_activation", "Software", "Software license / activation issue",
-     [r"licen[cs]e|activation|activate|subscription expired|seat"]),
-    ("software_install_request", "Software", "Software installation request",
-     [r"(install|installation|need|request|download).*(software|app|application|program|tool)", r"install"]),
-    ("software_crash", "Software", "Application crash / error",
-     [r"(crash|freez|not respond|hangs|error|won.?t (open|start|launch))"]),
-    ("wifi_connectivity", "Network", "Wi-Fi connectivity issue",
-     [r"wi.?fi|wireless|ssid|hotspot"]),
-    ("dns_resolution", "Network", "DNS / name resolution issue",
-     [r"dns|name resolution|cannot resolve|nxdomain"]),
-    ("network_outage", "Network", "Network outage",
-     [r"(network|internet|lan|ethernet).*(down|outage|no connection|not working)"]),
-    ("network_slow", "Network", "Slow network",
-     [r"(network|internet|connection|bandwidth).*(slow|lag|latency|packet loss)"]),
-]
-
-INTENT_LABELS = {i[0]: i[2] for i in INTENTS}
-
-# Default keywords, used when the DB rows have none (e.g. a category added without keywords).
-DEFAULT_KEYWORDS: dict[str, list[str]] = {
-    "VPN": ["vpn", "anyconnect", "globalprotect", "forticlient", "remote access", "tunnel"],
-    "Network": ["network", "wifi", "wi-fi", "wireless", "ethernet", "internet", "dns", "dhcp",
-                "ip address", "bandwidth", "latency", "router", "switch", "lan", "connectivity"],
-    "Password": ["password", "locked out", "account locked", "forgot", "reset my", "credentials",
-                 "mfa", "2fa", "authenticator", "sign in", "login", "log in", "sso"],
-    "Email": ["email", "e-mail", "outlook", "exchange", "mailbox", "inbox", "calendar", "teams",
-              "smtp", "distribution list", "shared mailbox"],
-    "Database": ["database", "sql", "query", "oracle", "mysql", "postgres", "mongodb", "deadlock",
-                 "stored procedure", "db"],
-    "Hardware": ["laptop", "desktop", "computer", "monitor", "keyboard", "mouse", "screen", "docking",
-                 "headset", "webcam", "charger", "battery", "hard drive", "ssd", "blue screen", "bsod", "overheating"],
-    "Software": ["software", "install", "application", "app", "license", "licence", "crash", "update",
-                 "patch", "excel", "word", "powerpoint", "adobe", "figma", "zoom", "slack", "chrome"],
-    "Printer": ["printer", "print", "printing", "scanner", "toner", "paper jam", "spooler", "print queue"],
-    "Security": ["phishing", "phish", "virus", "malware", "ransomware", "suspicious", "hacked", "breach",
-                 "compromised", "unauthorized", "antivirus", "spam", "scam", "spoofed", "impersonating",
-                 "fake email", "clicked the link", "clicked a link", "entered my password",
-                 "entered my credentials", "opened the attachment"],
-    "Server": ["server", "outage", "service down", "iis", "nginx", "apache", "tomcat", "cpu", "disk space",
-               "memory usage", "production", "host", "503", "502", "504", "service unavailable", "bad gateway",
-               "intranet", "portal", "website", "site is down"],
-}
 
 
 @dataclass
@@ -182,8 +82,19 @@ class LLMClassification(BaseModel):
 
 async def load_categories(db: AsyncSession) -> list[CategorySpec]:
     rows = (await db.execute(select(TicketCategory).where(TicketCategory.is_active.is_(True)))).unique().scalars()
-    return [CategorySpec(c.id, c.name, list(c.keywords or []) or DEFAULT_KEYWORDS.get(c.name, [c.name.lower()]))
-            for c in rows]
+    return [CategorySpec(c.id, c.name, list(c.keywords or []) or [c.name.lower()]) for c in rows]
+
+
+async def load_intents(db: AsyncSession) -> list[ClassificationIntent]:
+    return list((await db.execute(
+        select(ClassificationIntent).where(ClassificationIntent.is_active.is_(True))
+        .order_by(ClassificationIntent.priority_order, ClassificationIntent.id)
+    )).unique().scalars().all())
+
+
+async def load_intent_labels(db: AsyncSession) -> dict[str, str]:
+    rows = (await db.execute(select(ClassificationIntent.name, ClassificationIntent.label))).all()
+    return {name: label for name, label in rows}
 
 
 def _kw_hit(keyword: str, text: str) -> bool:
@@ -210,21 +121,22 @@ def classify_by_rules(text: str, categories: list[CategorySpec]) -> tuple[Option
     return top_cat, max(0.3, min(0.97, confidence)), hits
 
 
-def detect_intent(text: str, category: Optional[str]) -> Optional[str]:
-    """First matching intent pattern, restricted to the chosen category when known."""
+def detect_intent(text: str, category: Optional[str], intents: list[ClassificationIntent]) -> Optional[str]:
+    """First matching intent pattern from the database, restricted to the chosen category when known."""
     text_l = text.lower()
-    for intent, cat, _label, patterns in INTENTS:
-        if category and cat != category:
+    for row in intents:
+        cat_name = row.category.name if row.category else None
+        if category and cat_name != category:
             continue
-        if any(re.search(p, text_l) for p in patterns):
-            return intent
+        if any(re.search(p, text_l) for p in (row.patterns or [])):
+            return row.name
     return None
 
 
-def intent_category(intent: Optional[str]) -> Optional[str]:
-    for name, cat, _label, _p in INTENTS:
-        if name == intent:
-            return cat
+def intent_category(intent: Optional[str], intents: list[ClassificationIntent]) -> Optional[str]:
+    for row in intents:
+        if row.name == intent:
+            return row.category.name if row.category else None
     return None
 
 
@@ -272,9 +184,10 @@ def extract_entities(text: str) -> dict:
     return ent
 
 
-def make_title(text: str, intent: Optional[str], category: Optional[str], entities: dict) -> str:
-    if intent and intent in INTENT_LABELS:
-        title = INTENT_LABELS[intent]
+def make_title(text: str, intent: Optional[str], category: Optional[str], entities: dict,
+               labels: Optional[dict[str, str]] = None) -> str:
+    if intent and labels and intent in labels:
+        title = labels[intent]
         detail = entities.get("application") or entities.get("os") or entities.get("device")
         if detail and detail.lower() not in title.lower():
             title = f"{title} ({detail})"
@@ -292,18 +205,20 @@ async def classify(
     allow_llm: bool = True,
 ) -> Classification:
     categories = await load_categories(db)
+    intents = await load_intents(db)
+    labels = {row.name: row.label for row in intents}
     by_name = {c.name: c for c in categories}
     cat, conf, hits = classify_by_rules(text, categories)
     # Level-0 safety rule: a security signal (phishing, malware, compromise) always routes to
     # Security, even when generic words like "email" or "password" score higher.
-    security_intent = detect_intent(text, "Security")
+    security_intent = detect_intent(text, "Security", intents)
     if security_intent and "Security" in by_name and (cat is None or cat.name != "Security"):
         cat, conf = by_name["Security"], 0.9
-    intent = detect_intent(text, cat.name if cat else None)
+    intent = detect_intent(text, cat.name if cat else None, intents)
     # An intent pattern hit on a category with no keyword match is still useful evidence
     if cat is None:
-        intent = detect_intent(text, None)
-        ic = intent_category(intent)
+        intent = detect_intent(text, None, intents)
+        ic = intent_category(intent, intents)
         if ic in by_name:
             cat, conf = by_name[ic], 0.5
     elif intent:
@@ -312,7 +227,7 @@ async def classify(
     entities = extract_entities(text)
     result = Classification(
         category=cat.name if cat else None, category_id=cat.id if cat else None,
-        sub_category=INTENT_LABELS.get(intent) if intent else None, intent=intent,
+        sub_category=labels.get(intent) if intent else None, intent=intent,
         entities=entities, confidence=conf, method="rules", matched_keywords=hits,
     )
 
@@ -328,7 +243,7 @@ async def classify(
             result.category, result.category_id, result.confidence = fallback.name, fallback.id, 0.3
             result.method = "default"
 
-    result.title = result.title or make_title(text, result.intent, result.category, result.entities)
+    result.title = result.title or make_title(text, result.intent, result.category, result.entities, labels)
     logger.info("ticket_classified", category=result.category, intent=result.intent,
                 confidence=round(result.confidence, 3), method=result.method, ticket_id=ticket_id)
     return result
